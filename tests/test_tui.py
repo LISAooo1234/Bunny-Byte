@@ -45,11 +45,13 @@ async def wait_until(pilot, condition, timeout=10.0):
 
 
 async def mounted_input_bar(pilot, app):
-    """慢的 CI 机器上 run_test 交回控制时默认 screen 可能还没挂上组件：等 InputBar 出现再取。"""
+    """慢的 CI 机器上 run_test 交回控制时默认 screen 可能还没挂上组件：等 InputBar 出现再取。
+    用 app.query() 而不是 query_one()：查到之后组件列表还可能在换，query_one 会抛 NoMatches。"""
     from bunnybyte.tui.widgets import InputBar
 
-    await wait_until(pilot, lambda: app.query_one(InputBar))
-    return app.query_one(InputBar)
+    found = []
+    await wait_until(pilot, lambda: found.extend(app.query(InputBar)) or found)
+    return found[0]
 
 
 def has_widget(app, widget_type) -> bool:
