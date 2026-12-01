@@ -1532,6 +1532,8 @@ async def test_tui_goal_command_drives_rounds_until_check_passes(tmp_path):
         bar.input.value = f'/goal --check "{check}" 让 check.py 通过'
         await pilot.press("enter")
         await wait_until(pilot, lambda: "目标已达成" in "\n".join(assistant_contents(app)))
+        # 最终回答先渲染、回合标记后清掉：慢的 runner 上要等回合真正结束再断言。
+        await wait_until(pilot, lambda: not app._is_agent_turn_running())
         titles = [card.tool_name for card in app.query(ToolCard)]
         assert titles.count("goal_check") == 1  # 基线一次；本轮的结果沿用回合内验证闸门
         assert agent.session["goal"]["status"] == "achieved"
