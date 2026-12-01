@@ -84,6 +84,113 @@ stdout 只有结果对象，退出码区分做完 / 出错 / 没做完 / 没验�
 | `/theme` `/banner` | 配色、横幅；`Ctrl+O` 展开全部工具卡片 |
 | `/memory` `/remember` `/dream` `/skills` | 记忆与技能 |
 
+## 架构
+
+```mermaid
+flowchart TB
+    U["User"] --> UI["TUI / REPL / CLI"]
+    UI --> E["Runtime Engine"]
+    E --> C["Context Manager"]
+    C --> P["Prompt Assembly"]
+    E --> M["Model Client"]
+    M --> PV["OpenAI-compatible / Anthropic-compatible Providers"]
+    E --> T["Tool Registry"]
+    T --> W["Workspace / Git / Files"]
+    E --> S["Session Store"]
+    E --> R["Run Store"]
+    S --> SE["session.json / events.jsonl"]
+    R --> RE["trace / task_state / report / checkpoints"]
+```
+
+完整版本见 [Architecture](docs/architecture.md)。
+
+<details>
+<summary>展开查看完整架构图预览</summary>
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│                              ENTRY LAYER (入口层)                                    │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────────────┐ │
+│  │  bunny   │  │bunnybyte │  │   bb     │  │bunnybyte │  │  bunny "one-shot"    │ │
+│  │  (TUI)   │  │  (TUI)   │  │  (TUI)   │  │  --repl  │  │  --resume latest     │ │
+│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └────┬─────┘  └──────────┬───────────┘ │
+│       └──────────────┴─────────────┴─────────────┘                │              │
+│                              │                                     │              │
+│                     bunnybyte.cli:main()                            │              │
+│                     argparse → runtime.init →                      │              │
+│                     TUI / REPL / one-shot 分支                      │              │
+└──────────────────────────────────┬─────────────────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│                              CORE RUNTIME (核心运行时)                               │
+│                                                                                     │
+│  ┌─────────────────────────────────────────────────────────────────────────────┐   │
+│  │                          BunnyByte (core/runtime.py)                         │   │
+│  │                                                                              │   │
+│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐ │   │
+│  │  │ SessionState │  │ WorkspaceCtx │  │  Permission  │  │  Tool Profiles   │ │   │
+│  │  │   Mixin      │  │  (git snapshot│  │   Checker    │  │  (default/plan/  │ │   │
+│  │  │              │  │   +docs)     │  │              │  │   readonly/worker)│ │   │
+│  │  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────┘ │   │
+│  │                                                                              │   │
+│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐ │   │
+│  │  │  CompactMgr  │  │ ContextMgr   │  │  PlanMode    │  │   WorkerManager  │ │   │
+│  │  │  (history    │  │  (prompt     │  │  Controller  │  │   (subagent      │ │   │
+│  │  │   compaction)│  │   assembly)  │  │              │  │    lifecycle)    │ │   │
+│  │  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────┘ │   │
+│  │                                                                              │   │
+│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐ │   │
+│  │  │  ReadLedger  │  │  TodoLedger  │  │  RunStore    │  │  SessionEventBus │ │   │
+│  │  │  (file read  │  │  (task todo  │  │  (evidence   │  │  (event stream   │ │   │
+│  │  │   dedup)     │  │   tracking)  │  │   persistence)│  │   persistence)  │ │   │
+│  │  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────┘ │   │
+│  │                                                                              │   │
+│  │  ┌──────────────────────────────────────────────────────────────────────┐   │   │
+│  │  │                    Engine (core/engine.py)                            │   │   │
+│  │  │                                                                       │   │   │
+│  │  │   run_turn() ─── 生成器，每次 yield 一个事件                           │   │   │
+│  │  │                                                                       │   │   │
+│  │  │   ┌──────────────────────────────────────────────────────────────┐   │   │   │
+│  │  │   │                  TURN CONTROL LOOP                           │   │   │   │
+│  │  │   │                                                              │   │   │   │
+│  │  │   │   1. ContextManager 组装 prompt                              │   │   │   │
+│  │  │   │   2. Provider Client 发起请求 (流式)                          │   │   │   │
+│  │  │   │   3. 解析返回 (原生 tool call / 文本 <tool>/<final>)          │   │   │   │
+│  │  │   │   4. ToolExecutor 执行工具 (含 policy + permission 检查)      │   │   │   │
+│  │  │   │   5. 结果追加到 history，循环直到 <final> 或达到步数上限      │   │   │   │
+│  │  │   │                                                              │   │   │   │
+│  │  │   └──────────────────────────────────────────────────────────────┘   │   │   │
+│  │  └──────────────────────────────────────────────────────────────────────┘   │   │
+│  └─────────────────────────────────────────────────────────────────────────────┘   │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│                              INFRASTRUCTURE (基础设施层)                             │
+│                                                                                     │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
+│  │  Providers   │  │    Tools     │  │   Memory     │  │      Skills          │   │
+│  │  (API适配)   │  │  (工具系统)   │  │  (记忆系统)   │  │     (技能系统)        │   │
+│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────────┘   │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
+│  │   Sandbox    │  │  Evaluation  │  │   Testing    │  │    Evidence          │   │
+│  │  (安全隔离)   │  │  (评估系统)   │  │  (脚本化测试) │  │   (审计证据)          │   │
+│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────────┘   │
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+</details>
+
+代码结构大致对应：
+
+- [`bunnybyte/tui/`](bunnybyte/tui/)：Textual 终端界面
+- [`bunnybyte/core/`](bunnybyte/core/)：runtime、engine、context、session、checkpoint、worker
+- [`bunnybyte/tools/`](bunnybyte/tools/)：工具注册、schema、执行入口
+- [`bunnybyte/features/`](bunnybyte/features/)：memory、skills、sandbox
+- [`bunnybyte/providers/`](bunnybyte/providers/)：模型 provider client
+- [`bunnybyte/evaluation/`](bunnybyte/evaluation/)：评估与运行证据
+
 ## 安全边界
 
 - **密钥遮蔽**：读到的 `.env`、命令输出、粘贴进来的 key，发给模型和写进 `.bunnybyte/` 之前换成占位符。
@@ -114,17 +221,6 @@ ruff check .
 ```
 
 `tests/test_architecture_boundaries.py` 限制了核心模块的行数，大改动请拆成新的小模块，不要往 `runtime.py`、`engine`、`tool_executor`、`registry` 里堆。
-
-```text
-bunnybyte/
-├── core/        # runtime、engine、context、session、checkpoint、workers
-├── tools/       # 内置工具定义与注册
-├── tui/         # Textual 终端界面
-├── features/    # memory、skills、sandbox
-├── providers/   # model provider client
-├── bench/       # bunny bench 实测跑分
-└── evaluation/  # 评估与运行证据
-```
 
 ## License
 
