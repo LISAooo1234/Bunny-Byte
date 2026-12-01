@@ -9,6 +9,7 @@ description = "BunnyByte, a local coding agent for OpenAI-compatible, Anthropic-
 readme = "README.EN.md"
 requires-python = ">=3.10"
 authors = [{ name = "LISAooo1234" }]
+license = { file = "LICENSE" }
 keywords = ["coding-agent", "ai", "llm", "terminal", "tui", "deepseek", "claude", "openai", "mcp"]
 classifiers = [
   "Development Status :: 4 - Beta",

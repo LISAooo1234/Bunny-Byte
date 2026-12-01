@@ -128,4 +128,4 @@ bunnybyte/
 
 ## License
 
-暂未添加开源协议。
+[MIT](LICENSE)
